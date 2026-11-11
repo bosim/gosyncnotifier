@@ -103,6 +103,8 @@ func TestFormatStatusRunning(t *testing.T) {
 			WatcherPath:      "/data",
 			TimerInterval:    "10m",
 			DebounceInterval: "1s",
+			PreCmd:           `test "$(nmcli -t -f METERED general get)" = no`,
+			PostCmd:          "/usr/local/bin/report-bisync-conflicts",
 			Command:          []string{"rsync", "-a", "/data", "host:dir"},
 		},
 	})
@@ -128,8 +130,14 @@ func TestFormatStatusRunning(t *testing.T) {
 	if got := statusLine(t, out, "debounce"); got != "1s" {
 		t.Errorf("debounce = %q, want %q", got, "1s")
 	}
+	if got := statusLine(t, out, "precmd"); got != `test "$(nmcli -t -f METERED general get)" = no` {
+		t.Errorf("precmd = %q, want the configured gate", got)
+	}
 	if got := statusLine(t, out, "command"); got != "rsync -a /data host:dir" {
 		t.Errorf("command = %q, want the joined command", got)
+	}
+	if got := statusLine(t, out, "postcmd"); got != "/usr/local/bin/report-bisync-conflicts" {
+		t.Errorf("postcmd = %q, want the configured hook", got)
 	}
 }
 
@@ -149,6 +157,12 @@ func TestFormatStatusPaused(t *testing.T) {
 	}
 	if got := statusLine(t, out, "last sync"); got != "never" {
 		t.Errorf("last sync = %q, want %q", got, "never")
+	}
+	// No pre/post commands are configured, so neither line is printed.
+	for _, label := range []string{"precmd:", "postcmd:"} {
+		if strings.Contains(out, label) {
+			t.Errorf("status output contains %q, want it omitted when unset:\n%s", label, out)
+		}
 	}
 }
 

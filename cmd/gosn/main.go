@@ -197,6 +197,8 @@ func main() {
 		controlConfig := internal.StatusConfig{
 			WatcherPath:      *watcherPath,
 			DebounceInterval: debounceInterval.String(),
+			PreCmd:           *precmd,
+			PostCmd:          *postcmd,
 			Command:          cmd,
 		}
 		if timer != nil {
@@ -294,10 +296,21 @@ eventLoop:
 			})
 			if res.Skipped {
 				// A failing precmd gates the run (e.g. metered connection):
-				// no desktop notification, the skip is only logged.
-				slog.Warn("precmd failed, skipping command run",
-					"error", res.PreErr,
-					"origin", e.Origin.String())
+				// no desktop notification, the skip is only logged — together
+				// with the precmd output that explains why.
+				if ctx.Err() != nil {
+					slog.Info("precmd did not complete cleanly during shutdown",
+						"error", res.PreErr)
+				} else {
+					attrs := []any{
+						"error", res.PreErr,
+						"origin", e.Origin.String(),
+					}
+					if out := strings.TrimSpace(res.PreOutput); out != "" {
+						attrs = append(attrs, "output", truncateOutput(out))
+					}
+					slog.Warn("precmd failed, skipping command run", attrs...)
+				}
 				continue
 			}
 
@@ -335,9 +348,19 @@ eventLoop:
 	slog.Info("Shutdown complete")
 }
 
-// postOutputLimit caps the captured postcmd output included in a failure
-// notification, so a long conflict report does not flood the desktop.
+// postOutputLimit caps the captured pre-/post-command output included in a
+// failure notification or log line, so a long conflict report does not flood
+// the desktop or the journal.
 const postOutputLimit = 500
+
+// truncateOutput shortens s to postOutputLimit characters, appending an
+// ellipsis marker when anything was cut off.
+func truncateOutput(s string) string {
+	if runes := []rune(s); len(runes) > postOutputLimit {
+		return string(runes[:postOutputLimit]) + "..."
+	}
+	return s
+}
 
 // postFailureMessage renders the critical notification for a failed postcmd:
 // the error plus the captured output, truncated to postOutputLimit characters.
@@ -349,9 +372,5 @@ func postFailureMessage(err error, output string) string {
 		return msg
 	}
 
-	if runes := []rune(out); len(runes) > postOutputLimit {
-		out = string(runes[:postOutputLimit]) + "..."
-	}
-
-	return msg + "\n" + out
+	return msg + "\n" + truncateOutput(out)
 }
