@@ -328,7 +328,7 @@ func TestRunSequence(t *testing.T) {
 	}
 
 	t.Run("failing precmd skips main, post and hooks", func(t *testing.T) {
-		pre := shellRunner(t, "exit 3")
+		pre := shellRunner(t, "echo skip-reason; exit 3")
 		main := shellRunner(t, "echo main-ran")
 		post := shellRunner(t, "echo post-ran")
 
@@ -351,6 +351,9 @@ func TestRunSequence(t *testing.T) {
 		if res.PreErr == nil {
 			t.Error("PreErr = nil, want an error")
 		}
+		if want := "skip-reason\n"; res.PreOutput != want {
+			t.Errorf("PreOutput = %q, want %q", res.PreOutput, want)
+		}
 		if res.MainErr != nil {
 			t.Errorf("MainErr = %v, want nil", res.MainErr)
 		}
@@ -359,6 +362,9 @@ func TestRunSequence(t *testing.T) {
 		}
 		if hookCalls != 0 {
 			t.Errorf("hook calls = %d, want 0", hookCalls)
+		}
+		if !strings.Contains(stdout, "skip-reason") {
+			t.Errorf("stdout = %q, want it to contain the forwarded precmd output", stdout)
 		}
 		if strings.Contains(stdout, "main-ran") || strings.Contains(stdout, "post-ran") {
 			t.Errorf("stdout = %q, want no output from main or post", stdout)
@@ -461,6 +467,41 @@ func TestRunSequence(t *testing.T) {
 		}
 		if want := "only-main\n"; stdout != want {
 			t.Errorf("stdout = %q, want %q", stdout, want)
+		}
+	})
+
+	t.Run("nil main command is reported as an error", func(t *testing.T) {
+		pre := shellRunner(t, "echo pre-ran")
+		post := shellRunner(t, "echo post-ran")
+
+		var res RunResult
+		hookCalls := 0
+		stdout, _, err := captureOutput(t, func() error {
+			res = RunSequence(pre, nil, post, RunHooks{
+				BeforeMain: func() { hookCalls++ },
+				AfterMain:  func(error) { hookCalls++ },
+			})
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("captureOutput() error = %v", err)
+		}
+
+		if res.Skipped {
+			t.Error("Skipped = true, want false")
+		}
+		if res.MainErr == nil {
+			t.Error("MainErr = nil, want an error")
+		}
+		if res.PreErr != nil || res.PreOutput != "" || res.PostErr != nil || res.PostOutput != "" {
+			t.Errorf("pre/post result = (%v, %q, %v, %q), want zero values",
+				res.PreErr, res.PreOutput, res.PostErr, res.PostOutput)
+		}
+		if hookCalls != 0 {
+			t.Errorf("hook calls = %d, want 0", hookCalls)
+		}
+		if stdout != "" {
+			t.Errorf("stdout = %q, want no command output", stdout)
 		}
 	})
 }

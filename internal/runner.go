@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"errors"
 	"os/exec"
 )
 
@@ -62,6 +63,9 @@ type RunResult struct {
 	Skipped bool
 	// PreErr holds the pre-command error when Skipped is set.
 	PreErr error
+	// PreOutput is the combined stdout and stderr of the pre-command, kept
+	// when Skipped is set so the caller can log why the run was gated.
+	PreOutput string
 	// MainErr is the error of the main command (nil on success).
 	MainErr error
 	// PostErr is the error of the post-command; nil when no post-command is
@@ -75,11 +79,16 @@ type RunResult struct {
 // be nil) and the post-command (when non-nil) in that order. A failing
 // pre-command skips the remaining commands; the post-command runs whenever
 // the main command ran, even when the main command failed. hooks may be the
-// zero value.
+// zero value. A nil main command is reported as MainErr instead of panicking.
 func RunSequence(pre, main, post *Runner, hooks RunHooks) RunResult {
+	if main == nil {
+		return RunResult{MainErr: errors.New("no main command configured")}
+	}
+
 	if pre != nil {
-		if err := pre.Run(); err != nil {
-			return RunResult{Skipped: true, PreErr: err}
+		output, err := pre.RunCapture()
+		if err != nil {
+			return RunResult{Skipped: true, PreErr: err, PreOutput: output}
 		}
 	}
 
