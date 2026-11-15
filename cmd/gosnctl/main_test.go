@@ -101,7 +101,7 @@ func TestFormatStatusRunning(t *testing.T) {
 			WatcherPath:      "/data",
 			TimerInterval:    "10m",
 			DebounceInterval: "1s",
-			PreCmd:           `test "$(nmcli -t -f METERED general get)" = no`,
+			PreCmd:           `nmcli -t -f METERED general status | grep -q "^no"`,
 			PostCmd:          "/usr/local/bin/report-bisync-conflicts",
 			Command:          []string{"rsync", "-a", "/data", "host:dir"},
 		},
@@ -128,7 +128,7 @@ func TestFormatStatusRunning(t *testing.T) {
 	if got := statusLine(t, out, "debounce"); got != "1s" {
 		t.Errorf("debounce = %q, want %q", got, "1s")
 	}
-	if got := statusLine(t, out, "precmd"); got != `test "$(nmcli -t -f METERED general get)" = no` {
+	if got := statusLine(t, out, "precmd"); got != `nmcli -t -f METERED general status | grep -q "^no"` {
 		t.Errorf("precmd = %q, want the configured gate", got)
 	}
 	if got := statusLine(t, out, "command"); got != "rsync -a /data host:dir" {
