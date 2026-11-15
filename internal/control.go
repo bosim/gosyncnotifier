@@ -96,6 +96,8 @@ type StatusConfig struct {
 	WatcherPath      string   `json:"watcher_path,omitempty"`
 	TimerInterval    string   `json:"timer_interval,omitempty"` // omitted when the timer is disabled
 	DebounceInterval string   `json:"debounce_interval,omitempty"`
+	PreCmd           string   `json:"precmd,omitempty"`  // omitted when no gate is configured
+	PostCmd          string   `json:"postcmd,omitempty"` // omitted when no hook is configured
 	Command          []string `json:"command"`
 }
 
