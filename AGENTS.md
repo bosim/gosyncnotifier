@@ -203,7 +203,7 @@ Gate the run on a shell check (non-zero exit skips the run) and hook a
 reporting script after it (non-zero exit notifies with its output):
 
 ```bash
-gosn -precmd 'test "$(nmcli -t -f METERED general get)" = no' \
+gosn -precmd 'nmcli -t -f METERED general status | grep -q "^no"' \
      -postcmd '/usr/local/bin/report-bisync-conflicts' -- rsync ...
 ```
 

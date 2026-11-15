@@ -31,8 +31,5 @@ go.work.sum
 # .idea/
 # .vscode/
 
-# Emacs
-.dir-locals.el
-
 /gosn
 /gosnctl

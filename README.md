@@ -197,9 +197,15 @@ A common `-precmd` is gating the sync on an unmetered connection:
 
 ```bash
 # Skip the run while NetworkManager reports a metered connection
-gosn -precmd 'test "$(nmcli -t -f METERED general get)" = no' \
+gosn -precmd 'nmcli -t -f METERED general status | grep -q "^no"' \
      -watcher-path ~/projects/source -- rsync -avz ~/projects/source server:src
 ```
+
+The check matches the `no` prefix rather than the whole value, so
+`no (guessed)` — NetworkManager's usual default when nothing has declared the
+link metered — passes the gate. `yes` and `yes (guessed)` skip the run, and so
+does `unknown`, which is what NetworkManager reports while nothing is
+connected.
 
 `rclone bisync` keeps both copies of a conflicting file by renaming them
 with a `.conflict<N>` suffix (unless `--conflict-resolve` says otherwise).
