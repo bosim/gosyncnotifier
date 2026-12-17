@@ -203,13 +203,15 @@ go build -o gosnctl ./cmd/gosnctl
 ```
 
 By default the socket is `$XDG_RUNTIME_DIR/gosn.sock` — on a systemd Linux
-system that is `/run/user/<uid>/gosn.sock` — created with permissions `0600`
-so only the owner can connect. Move it with `-control-socket` on `gosn` (an
-empty value disables it) and point `gosnctl` at non-default paths with
-`-socket`. Only one instance can own a given socket: if a second `gosn` starts
-on the same path it logs a warning and runs without a control socket, and a
-stale socket file left behind by a killed instance is removed automatically on
-the next start.
+system that is `/run/user/<uid>/gosn.sock`. If `XDG_RUNTIME_DIR` is unset,
+`gosn` uses `/run/user/<uid>/gosn.sock` when that directory exists, otherwise
+it falls back to a per-user socket in the system temp directory. The socket is
+created with permissions `0600` so only the owner can connect. Move it with
+`-control-socket` on `gosn` (an empty value disables it) and point `gosnctl` at
+non-default paths with `-socket`. Only one instance can own a given socket: if
+a second `gosn` starts on the same path it logs a warning and runs without a
+control socket, and a stale socket file left behind by a killed instance is
+removed automatically on the next start.
 
 Running multiple instances? Give each one its own socket and point `gosnctl`
 at the instance you want to talk to:
@@ -276,8 +278,10 @@ is running with the control socket enabled and that `-socket` matches its
 
 `gosn` shuts down gracefully when it receives `SIGINT` (Ctrl-C) or `SIGTERM`:
 
-- the file watcher and the timer stop immediately
-- a command that is currently running is allowed to finish before `gosn` exits
+- the file watcher, debouncer, and timer stop immediately; a burst still waiting for its debounce quiet period is dropped
+- a command that is currently running is allowed to finish before `gosn` exits,
+  and no new command is started
+- failure and post-command notifications are suppressed during shutdown
 - pressing Ctrl-C a second time force-quits immediately, e.g. if the command hangs
 
 Note: when run interactively, Ctrl-C is delivered by the terminal to the whole
