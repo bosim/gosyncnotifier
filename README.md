@@ -146,7 +146,7 @@ Omit `-watcher-path`, or pass an empty string, to disable the watcher and run th
 gosn -watcher-path "" -timer-interval 30 -- rclone sync /home/user/data remote:bucket
 ```
 
-At least one of the watcher or the timer must be active, otherwise `gosn` exits with an error.
+At least one of the watcher or the timer must be active, otherwise `gosn` exits with an error. An empty `-watcher-path` disables watching; if a non-empty path is supplied but cannot be accessed or recursively watched at startup, `gosn` exits with an error rather than silently running in timer-only mode.
 
 ### Debouncing file events
 

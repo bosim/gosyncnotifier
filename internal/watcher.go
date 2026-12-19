@@ -19,16 +19,45 @@ type Watcher struct {
 	watcher  *fsnotify.Watcher
 }
 
+// NewWatcher creates a watcher and registers the initial directory tree before
+// returning. Startup errors are returned synchronously so callers don't run
+// under the assumption that file watching is active when it isn't.
 func NewWatcher(syncChan chan SyncEvent, dirName string) (*Watcher, error) {
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, err
 	}
-	return &Watcher{
+
+	resolvedPath, err := filepath.EvalSymlinks(dirName)
+	if err != nil {
+		_ = watcher.Close()
+		return nil, fmt.Errorf("unable to access watcher path %q: %w", dirName, err)
+	}
+
+	info, err := os.Stat(resolvedPath)
+	if err != nil {
+		_ = watcher.Close()
+		return nil, fmt.Errorf("unable to access watcher path %q: %w", dirName, err)
+	}
+	if !info.IsDir() {
+		_ = watcher.Close()
+		return nil, fmt.Errorf("watcher path %q is not a directory", dirName)
+	}
+
+	w := &Watcher{
 		syncChan: syncChan,
-		dirName:  dirName,
+		dirName:  resolvedPath,
 		watcher:  watcher,
-	}, nil
+	}
+
+	// Register the complete initial tree before reporting success. This lets
+	// callers fail startup rather than silently running without file watching.
+	if err := w.addRecursively(resolvedPath); err != nil {
+		_ = watcher.Close()
+		return nil, fmt.Errorf("unable to initialize watcher for %q: %w", dirName, err)
+	}
+
+	return w, nil
 }
 
 func (watcher *Watcher) addRecursively(rootPath string) error {
@@ -120,16 +149,11 @@ func (watcher *Watcher) handleEvent(ctx context.Context, event fsnotify.Event) {
 }
 
 func (watcher *Watcher) Run(ctx context.Context) {
+	// Initial recursive watches were installed by NewWatcher, so startup
+	// errors are returned synchronously before this event loop is launched.
 	// Release the underlying fsnotify watcher (inotify descriptor) on exit;
 	// Close also closes the Events channel observed below.
 	defer watcher.watcher.Close()
-
-	err := watcher.addRecursively(watcher.dirName)
-	if err != nil {
-		// Use context cancellation if possible, though initialization errors are usually fatal
-		slog.Error("Error adding directory recursively", "dir", watcher.dirName, "error", err)
-		return
-	}
 
 	for {
 		select {
@@ -151,4 +175,3 @@ func (watcher *Watcher) Run(ctx context.Context) {
 		}
 	}
 }
-

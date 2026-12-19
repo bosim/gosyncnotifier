@@ -82,6 +82,27 @@ func TestNewWatcher(t *testing.T) {
 	if watcher.watcher == nil {
 		t.Fatal("underlying fsnotify watcher is nil")
 	}
+	if !slices.Contains(watcher.watcher.WatchList(), dir) {
+		t.Errorf("initial watch list %v does not contain root %q", watcher.watcher.WatchList(), dir)
+	}
+}
+
+func TestNewWatcherResolvesSymlinkRoot(t *testing.T) {
+	target := t.TempDir()
+	link := filepath.Join(t.TempDir(), "watched")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("unable to create symlink: %v", err)
+	}
+
+	watcher, err := NewWatcher(make(chan SyncEvent, 1), link)
+	if err != nil {
+		t.Fatalf("NewWatcher() error = %v", err)
+	}
+	t.Cleanup(func() { _ = watcher.watcher.Close() })
+
+	if !slices.Contains(watcher.watcher.WatchList(), target) {
+		t.Errorf("initial watch list %v does not contain symlink target %q", watcher.watcher.WatchList(), target)
+	}
 }
 
 func TestAddRecursively(t *testing.T) {
@@ -341,22 +362,34 @@ func TestRunStopsOnContextCancellation(t *testing.T) {
 	}
 }
 
-func TestRunReturnsForInvalidDirectory(t *testing.T) {
-	watcher, _, dir := newTestWatcher(t)
+func TestNewWatcherRejectsInvalidPath(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "not-a-directory")
+	if err := os.WriteFile(file, []byte("data"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
 
-	ctx := t.Context()
+	tests := []struct {
+		name string
+		path string
+	}{
+		{name: "missing path", path: filepath.Join(dir, "missing")},
+		{name: "regular file", path: file},
+	}
 
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		watcher.dirName = filepath.Join(dir, "missing")
-		watcher.Run(ctx)
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(watcherTestTimeout):
-		t.Fatal("Run did not return after failing to watch an invalid directory")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			watcher, err := NewWatcher(make(chan SyncEvent, 1), tt.path)
+			if err == nil {
+				if watcher != nil {
+					_ = watcher.watcher.Close()
+				}
+				t.Fatal("NewWatcher() error = nil, want initialization failure")
+			}
+			if watcher != nil {
+				t.Errorf("NewWatcher() watcher = %v, want nil on failure", watcher)
+			}
+		})
 	}
 }
 
