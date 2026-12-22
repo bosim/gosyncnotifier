@@ -309,6 +309,9 @@ Save the following jq filter as `~/.config/waybar/gosn.jq`:
         + (if .last_sync.ok then "OK" else "FAILED" end)
         + " — "
         + .last_sync.finished_at
+        + " (origin: "
+        + .last_sync.origin
+        + ")"
       else
         "No sync yet"
       end
