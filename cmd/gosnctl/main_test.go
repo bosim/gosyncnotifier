@@ -22,11 +22,13 @@ func TestBuildRequest(t *testing.T) {
 		{name: "pause with duration", cmd: "pause", args: []string{"30m"}, wantCmd: internal.ControlCmdPause, wantDur: "30m"},
 		{name: "pause with compound duration", cmd: "pause", args: []string{"1h30m"}, wantCmd: internal.ControlCmdPause, wantDur: "1h30m"},
 		{name: "resume", cmd: "resume", wantCmd: internal.ControlCmdResume},
+		{name: "toggle", cmd: "toggle", wantCmd: internal.ControlCmdToggle},
 		{name: "trigger", cmd: "trigger", wantCmd: internal.ControlCmdTrigger},
 
 		{name: "unknown command", cmd: "explode", wantErr: "unknown command"},
 		{name: "status with arguments", cmd: "status", args: []string{"extra"}, wantErr: "takes no arguments"},
 		{name: "resume with arguments", cmd: "resume", args: []string{"now"}, wantErr: "takes no arguments"},
+		{name: "toggle with arguments", cmd: "toggle", args: []string{"now"}, wantErr: "takes no arguments"},
 		{name: "trigger with arguments", cmd: "trigger", args: []string{"now"}, wantErr: "takes no arguments"},
 		{name: "pause with two durations", cmd: "pause", args: []string{"1m", "2m"}, wantErr: "at most one"},
 		{name: "pause with invalid duration", cmd: "pause", args: []string{"soon"}, wantErr: "invalid pause duration"},

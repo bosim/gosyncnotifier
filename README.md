@@ -28,7 +28,7 @@ This is useful for:
 - supports time-based sync intervals, which reset whenever file activity is observed
 - works with common sync tools such as `rsync`, `rclone`, and similar executables
 - provides desktop notifications via D-Bus, with an optional `notify-send`-compatible command backend
-- ships a companion `gosnctl` binary talking to `gosn` over a Unix control socket: status, pause/resume (optionally timed), trigger a run
+- ships a companion `gosnctl` binary talking to `gosn` over a Unix control socket: status, pause/resume (optionally timed), toggle pause state, and trigger a run
 - configurable log level (`debug`, `info`, `warn`, `error`)
 - graceful shutdown on `SIGINT` (Ctrl-C) and `SIGTERM`
 - lightweight Go-based implementation
@@ -232,6 +232,7 @@ Commands:
 | `gosnctl -json status` | The same status as machine-readable JSON |
 | `gosnctl pause [duration]` | Pause syncs until `gosnctl resume`; with a Go duration such as `30m` it auto-resumes after that period |
 | `gosnctl resume` | End the pause and queue a catch-up run |
+| `gosnctl toggle` | Toggle between paused and running; resuming queues a catch-up run |
 | `gosnctl trigger` | Queue a sync run now; rejected while paused |
 
 ```bash
@@ -239,6 +240,7 @@ gosnctl status
 gosnctl -json status | jq .last_sync
 gosnctl pause 30m         # e.g. while on a metered connection
 gosnctl resume
+gosnctl toggle          # toggle pause state (handy for Waybar)
 gosnctl trigger
 ```
 
@@ -265,6 +267,8 @@ Pause semantics:
 - `gosnctl resume` queues a catch-up run immediately, and so does the
   automatic resume of a timed pause — both behave like the run `gosn` performs
   at startup
+- `gosnctl toggle` pauses indefinitely when running, and resumes with a
+  catch-up run when paused
 - `gosnctl trigger` is refused while paused, so an explicit run cannot bypass
   a deliberate pause
 - a command already in flight when the pause arrives is not interrupted; its
@@ -322,9 +326,12 @@ Add the module to a Waybar module list (for example, `modules-right`) and define
   "exec": "gosnctl -json status | jq -c -f $HOME/.config/waybar/gosn.jq",
   "return-type": "json",
   "interval": 5,
-  "format": "{}"
+  "format": "{}",
+  "on-click-right": "gosnctl toggle"
 },
 ```
+
+Right-clicking the module toggles pause state; resuming queues a catch-up run.
 
 Add these rules to `~/.config/waybar/style.css` to give the module a background
 matching the standard Waybar clock and colors for each state:

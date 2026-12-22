@@ -40,6 +40,7 @@ func main() {
 		fmt.Printf("  pause [duration]   Pause syncs until resume, optionally auto-resume\n")
 		fmt.Printf("                     after a Go duration such as 30m or 1h30m\n")
 		fmt.Printf("  resume             Resume syncs and queue a catch-up run\n")
+		fmt.Printf("  toggle             Toggle between paused and running\n")
 		fmt.Printf("  trigger            Queue a sync run now\n\n")
 		fmt.Printf("The following flags are available:\n\n")
 		flag.PrintDefaults()
@@ -48,6 +49,7 @@ func main() {
 		fmt.Printf("  %s -json status\n", programName)
 		fmt.Printf("  %s pause 30m\n", programName)
 		fmt.Printf("  %s resume\n", programName)
+		fmt.Printf("  %s toggle\n", programName)
 	}
 
 	flag.Parse()
@@ -92,7 +94,7 @@ func main() {
 // request. Unknown commands and unexpected arguments are usage errors.
 func buildRequest(cmd string, args []string) (internal.ControlRequest, error) {
 	switch cmd {
-	case internal.ControlCmdStatus, internal.ControlCmdResume, internal.ControlCmdTrigger:
+	case internal.ControlCmdStatus, internal.ControlCmdResume, internal.ControlCmdToggle, internal.ControlCmdTrigger:
 		if len(args) > 0 {
 			return internal.ControlRequest{}, fmt.Errorf("%s takes no arguments", cmd)
 		}
@@ -116,7 +118,7 @@ func buildRequest(cmd string, args []string) (internal.ControlRequest, error) {
 		return req, nil
 
 	default:
-		return internal.ControlRequest{}, fmt.Errorf("unknown command %q (want status, pause, resume or trigger)", cmd)
+		return internal.ControlRequest{}, fmt.Errorf("unknown command %q (want status, pause, resume, toggle or trigger)", cmd)
 	}
 }
 

@@ -19,6 +19,7 @@ const (
 	ControlCmdStatus  = "status"
 	ControlCmdPause   = "pause"
 	ControlCmdResume  = "resume"
+	ControlCmdToggle  = "toggle"
 	ControlCmdTrigger = "trigger"
 )
 
@@ -118,8 +119,8 @@ func DefaultSocketPath() string {
 }
 
 // ControlServer exposes the gosn state over a Unix domain socket and applies
-// the commands it receives (pause, resume, trigger). Run serves the socket in
-// the background; the state mutators (RecordEvent, BeginRun, EndRun,
+// the commands it receives (pause, resume, toggle, trigger). Run serves the
+// socket in the background; the state mutators (RecordEvent, BeginRun, EndRun,
 // IsPaused, Snapshot) are called from the event loop and are safe for
 // concurrent use with the serving goroutines.
 type ControlServer struct {
@@ -316,6 +317,19 @@ func (s *ControlServer) handleRequest(req ControlRequest) ControlResponse {
 		st := s.Snapshot()
 		return ControlResponse{OK: true, Status: &st, Message: message}
 
+	case ControlCmdToggle:
+		paused, err := s.toggle()
+		if err != nil {
+			return controlFailure(err)
+		}
+		st := s.Snapshot()
+		if paused {
+			slog.Info("Sync paused via control socket")
+			return ControlResponse{OK: true, Status: &st, Message: pauseMessage(st)}
+		}
+		slog.Info("Sync resumed via control socket")
+		return ControlResponse{OK: true, Status: &st, Message: "sync resumed, catch-up run queued"}
+
 	case ControlCmdTrigger:
 		if err := s.trigger(); err != nil {
 			return controlFailure(err)
@@ -325,8 +339,8 @@ func (s *ControlServer) handleRequest(req ControlRequest) ControlResponse {
 		return ControlResponse{OK: true, Status: &st, Message: "sync run queued"}
 
 	default:
-		return controlFailure(fmt.Errorf("unknown command %q (want %s, %s, %s or %s)",
-			req.Cmd, ControlCmdStatus, ControlCmdPause, ControlCmdResume, ControlCmdTrigger))
+		return controlFailure(fmt.Errorf("unknown command %q (want %s, %s, %s, %s or %s)",
+			req.Cmd, ControlCmdStatus, ControlCmdPause, ControlCmdResume, ControlCmdToggle, ControlCmdTrigger))
 	}
 }
 
@@ -403,6 +417,36 @@ func (s *ControlServer) resume() (bool, error) {
 	}
 	slog.Debug("Queued catch-up run after resume")
 	return true, nil
+}
+
+// toggle atomically switches between running and paused. Resuming queues a
+// catch-up run, like resume; pausing is indefinite and clears any pause timer.
+// The return value reports whether the new state is paused.
+func (s *ControlServer) toggle() (bool, error) {
+	s.mu.Lock()
+	if !s.paused {
+		s.paused = true
+		s.pausedSince = time.Now()
+		s.pauseDeadline = time.Time{}
+		s.pauseGen++
+		s.stopPauseTimerLocked()
+		s.mu.Unlock()
+		return true, nil
+	}
+
+	s.paused = false
+	s.pausedSince = time.Time{}
+	s.pauseDeadline = time.Time{}
+	s.pauseGen++
+	s.stopPauseTimerLocked()
+	// Unlock before enqueue: enqueue also acquires s.mu.
+	s.mu.Unlock()
+
+	if err := s.enqueue(SyncEvent{Origin: OriginInit}); err != nil {
+		return false, err
+	}
+	slog.Debug("Queued catch-up run after toggle resume")
+	return false, nil
 }
 
 // autoResume is the timed pause callback; gen invalidates callbacks of
