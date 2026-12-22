@@ -274,6 +274,77 @@ If `gosnctl` reports it cannot connect (`is gosn running?`), check that `gosn`
 is running with the control socket enabled and that `-socket` matches its
 `-control-socket` path.
 
+### Waybar status module
+
+Waybar can show the status of a running `gosn` instance using its custom module.
+This example requires `gosnctl` and `jq` to be available in Waybar's `PATH`.
+
+Save the following jq filter as `~/.config/waybar/gosn.jq`:
+
+```jq
+{
+  text: (
+    if .state == "paused" then "☁⏸ paused"
+    elif .command_running then "☁↻ syncing"
+    else "☁ on"
+    end
+  ),
+  class: (
+    if .state == "paused" then "paused"
+    elif .command_running then "syncing"
+    else "running"
+    end
+  ),
+  tooltip: (
+    "gosn: " + .state
+    + (if .command_running then " (syncing)" else "" end)
+    + "\n"
+    + (
+      if .last_sync then
+        "Last sync: "
+        + (if .last_sync.ok then "OK" else "FAILED" end)
+        + " — "
+        + .last_sync.finished_at
+      else
+        "No sync yet"
+      end
+    )
+  )
+}
+```
+
+Add the module to a Waybar module list (for example, `modules-right`) and define it:
+
+```jsonc
+"modules-right": ["custom/gosn", "clock"],
+
+"custom/gosn": {
+  "exec": "gosnctl -json status | jq -c -f $HOME/.config/waybar/gosn.jq",
+  "return-type": "json",
+  "interval": 5,
+  "format": "{}"
+},
+```
+
+Add these rules to `~/.config/waybar/style.css` to give the module a background
+matching the standard Waybar clock and colors for each state:
+
+```css
+#custom-gosn {
+  padding: 0 10px;
+  background-color: #64727D;
+}
+
+#custom-gosn.running { color: #2ecc71; }
+#custom-gosn.syncing { color: #2980b9; }
+#custom-gosn.paused  { color: #f1c40f; }
+```
+
+The module displays whether `gosn` is on, actively running a sync command, or
+paused; its tooltip shows the last sync result. If the instance uses a
+non-default control socket, pass it to `gosnctl` with `-socket`, for example:
+`gosnctl -socket /path/to/gosn.sock -json status`.
+
 ### Graceful shutdown
 
 `gosn` shuts down gracefully when it receives `SIGINT` (Ctrl-C) or `SIGTERM`:
