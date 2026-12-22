@@ -330,11 +330,11 @@ Add the module to a Waybar module list (for example, `modules-right`) and define
   "return-type": "json",
   "interval": 5,
   "format": "{}",
-  "on-click-right": "gosnctl toggle"
+  "on-click": "gosnctl toggle"
 },
 ```
 
-Right-clicking the module toggles pause state; resuming queues a catch-up run.
+Left-clicking the module toggles pause state; resuming queues a catch-up run.
 
 Add these rules to `~/.config/waybar/style.css` to give the module a background
 matching the standard Waybar clock and colors for each state:
