@@ -8,14 +8,24 @@ import (
 	"os/exec"
 )
 
-func runCommand(program string, args []string) error {
-	slog.Debug("Running command", "program", program, "args", args)
+func runCommand(program string, args []string, capture bool) (string, bool, error) {
+	slog.Debug("Running command", "program", program, "args", args, "capture", capture)
 
+	var stdout, stderr boundedOutputBuffer
 	cmd := exec.Command(program, args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
+	if capture {
+		cmd.Stdout = io.MultiWriter(os.Stdout, &stdout)
+		cmd.Stderr = io.MultiWriter(os.Stderr, &stderr)
+	}
 
-	return cmd.Run()
+	err := cmd.Run()
+	if !capture {
+		return "", false, err
+	}
+	output := string([]rune(stdout.buffer.String() + stderr.buffer.String()))
+	return output, stdout.truncated || stderr.truncated, err
 }
 
 // maxCapturedCommandOutputBytes bounds the memory retained for each output
@@ -42,21 +52,4 @@ func (b *boundedOutputBuffer) Write(p []byte) (int, error) {
 	// Always report the full input as consumed so capture limits never stop
 	// the child process or prevent the full stream from being forwarded.
 	return len(p), nil
-}
-
-// runCommandCapture behaves like runCommand but additionally returns the
-// combined stdout and stderr output of the command. Captured memory is bounded
-// per stream while all output continues to be forwarded. Since os/exec copies
-// the streams independently, the captured output is stdout followed by stderr.
-func runCommandCapture(program string, args []string) (string, bool, error) {
-	slog.Debug("Running command (captured)", "program", program, "args", args)
-
-	var stdout, stderr boundedOutputBuffer
-	cmd := exec.Command(program, args...)
-	cmd.Stdout = io.MultiWriter(os.Stdout, &stdout)
-	cmd.Stderr = io.MultiWriter(os.Stderr, &stderr)
-
-	err := cmd.Run()
-	output := string([]rune(stdout.buffer.String() + stderr.buffer.String()))
-	return output, stdout.truncated || stderr.truncated, err
 }

@@ -12,7 +12,8 @@ type Runner struct {
 }
 
 func (r Runner) Run() error {
-	return runCommand(r.program, r.args)
+	_, _, err := runCommand(r.program, r.args, false)
+	return err
 }
 
 // RunCapture behaves like Run but additionally returns the combined stdout
@@ -20,7 +21,7 @@ func (r Runner) Run() error {
 // os.Stdout and os.Stderr while it is produced. The returned boolean reports
 // whether the retained output was truncated to its memory limit.
 func (r Runner) RunCapture() (output string, truncated bool, err error) {
-	return runCommandCapture(r.program, r.args)
+	return runCommand(r.program, r.args, true)
 }
 
 func NewRunner(cmd []string) (*Runner, error) {

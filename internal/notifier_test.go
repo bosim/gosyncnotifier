@@ -170,12 +170,14 @@ func TestCommandBackendSend(t *testing.T) {
 	var gotProgram string
 	var gotArgs []string
 
+	gotCapture := true
 	backend := &commandBackend{
 		program: "/usr/bin/notify-send",
-		run: func(program string, args []string) error {
+		run: func(program string, args []string, capture bool) (string, bool, error) {
 			gotProgram = program
 			gotArgs = append([]string(nil), args...)
-			return nil
+			gotCapture = capture
+			return "", false, nil
 		},
 	}
 
@@ -191,15 +193,18 @@ func TestCommandBackendSend(t *testing.T) {
 	if !reflect.DeepEqual(gotArgs, wantArgs) {
 		t.Errorf("args = %#v, want %#v", gotArgs, wantArgs)
 	}
+	if gotCapture {
+		t.Error("capture = true, want false for notify-send")
+	}
 }
 
 // TestCommandBackendMissingExecutable verifies the command backend reports a
 // missing executable instead of trying to run an empty program.
 func TestCommandBackendMissingExecutable(t *testing.T) {
 	backend := &commandBackend{
-		run: func(program string, args []string) error {
+		run: func(program string, args []string, capture bool) (string, bool, error) {
 			t.Fatal("run should not be called without a program")
-			return nil
+			return "", false, nil
 		},
 	}
 
