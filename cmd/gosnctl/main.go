@@ -245,7 +245,13 @@ func formatStatus(st internal.Status) string {
 	if st.Config.DebounceInterval != "" {
 		line("debounce", st.Config.DebounceInterval)
 	}
+	if st.Config.PreCmd != "" {
+		line("precmd", st.Config.PreCmd)
+	}
 	line("command", strings.Join(st.Config.Command, " "))
+	if st.Config.PostCmd != "" {
+		line("postcmd", st.Config.PostCmd)
+	}
 
 	return b.String()
 }

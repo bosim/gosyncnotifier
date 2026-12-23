@@ -89,7 +89,7 @@ func (d dummyBackend) close() error {
 
 type commandBackend struct {
 	program string
-	run     func(program string, args []string) error
+	run     func(program string, args []string, capture bool) (string, bool, error)
 }
 
 func (b *commandBackend) send(eventType notifierEventType, message string) error {
@@ -104,7 +104,8 @@ func (b *commandBackend) send(eventType notifierEventType, message string) error
 		message,
 	}
 
-	return b.run(b.program, args)
+	_, _, err := b.run(b.program, args, false)
+	return err
 }
 
 func (b *commandBackend) close() error {

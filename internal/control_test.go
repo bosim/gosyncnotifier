@@ -139,6 +139,8 @@ func testStatusConfig() StatusConfig {
 		WatcherPath:      "/tmp/watched",
 		TimerInterval:    "10m",
 		DebounceInterval: "1s",
+		PreCmd:           `nmcli -t -f METERED general status | grep -q "^no"`,
+		PostCmd:          "/usr/local/bin/report-bisync-conflicts",
 		Command:          []string{"rsync", "-avz", "/tmp/watched", "host:dir"},
 	}
 }

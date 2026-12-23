@@ -88,7 +88,8 @@ func TestRunCommand(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			stdout, stderr, err := captureOutput(t, func() error {
-				return runCommand(tt.program, tt.args)
+				_, _, err := runCommand(tt.program, tt.args, false)
+				return err
 			})
 
 			if tt.wantErr && err == nil {
@@ -110,7 +111,8 @@ func TestRunCommand(t *testing.T) {
 // TestRunCommand_InvalidCommand tests behavior when the program does not exist.
 func TestRunCommand_InvalidCommand(t *testing.T) {
 	stdout, stderr, err := captureOutput(t, func() error {
-		return runCommand("nonexistentcommand", []string{})
+		_, _, err := runCommand("nonexistentcommand", []string{}, false)
+		return err
 	})
 
 	if err == nil {
