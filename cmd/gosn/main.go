@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -17,14 +18,31 @@ import (
 
 const programName = "gosn"
 
-func setupLogger(level string) {
-	// remove timestamps
-	log.SetFlags(0)
+func parseLogLevel(value string) (slog.Level, error) {
+	switch strings.ToLower(value) {
+	case "debug":
+		return slog.LevelDebug, nil
+	case "info":
+		return slog.LevelInfo, nil
+	case "warn":
+		return slog.LevelWarn, nil
+	case "error":
+		return slog.LevelError, nil
+	default:
+		return slog.LevelInfo, fmt.Errorf("invalid log level %q (want debug, info, warn, or error)", value)
+	}
+}
 
-	// handle log level
-	var l slog.Level
-	l.UnmarshalText([]byte(level))
+func setupLogger(level string) error {
+	l, err := parseLogLevel(level)
+	if err != nil {
+		return err
+	}
+
+	// Remove timestamps and set the threshold for slog's default logger.
+	log.SetFlags(0)
 	slog.SetLogLoggerLevel(l)
+	return nil
 }
 
 func main() {
@@ -53,7 +71,11 @@ func main() {
 
 	flag.Parse()
 
-	setupLogger(*loglevel)
+	if err := setupLogger(*loglevel); err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", programName, err)
+		fmt.Fprintf(os.Stderr, "Try '%s -help'\n", programName)
+		os.Exit(2)
+	}
 
 	backend, err := internal.ParseNotifierBackend(*notifierBackend)
 	if err != nil {

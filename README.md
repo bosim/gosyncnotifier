@@ -28,7 +28,7 @@ This is useful for:
 - supports time-based sync intervals, which reset whenever file activity is observed
 - works with common sync tools such as `rsync`, `rclone`, and similar executables
 - provides desktop notifications via D-Bus, with an optional `notify-send`-compatible command backend
-- ships a companion `gosnctl` binary talking to `gosn` over a Unix control socket: status, pause/resume (optionally timed), trigger a run
+- ships a companion `gosnctl` binary talking to `gosn` over a Unix control socket: status, pause/resume (optionally timed), toggle pause state, and trigger a run
 - configurable log level (`debug`, `info`, `warn`, `error`)
 - graceful shutdown on `SIGINT` (Ctrl-C) and `SIGTERM`
 - lightweight Go-based implementation
@@ -146,7 +146,7 @@ Omit `-watcher-path`, or pass an empty string, to disable the watcher and run th
 gosn -watcher-path "" -timer-interval 30 -- rclone sync /home/user/data remote:bucket
 ```
 
-At least one of the watcher or the timer must be active, otherwise `gosn` exits with an error.
+At least one of the watcher or the timer must be active, otherwise `gosn` exits with an error. An empty `-watcher-path` disables watching; if a non-empty path is supplied but cannot be accessed or recursively watched at startup, `gosn` exits with an error rather than silently running in timer-only mode.
 
 ### Debouncing file events
 
@@ -232,6 +232,7 @@ Commands:
 | `gosnctl -json status` | The same status as machine-readable JSON |
 | `gosnctl pause [duration]` | Pause syncs until `gosnctl resume`; with a Go duration such as `30m` it auto-resumes after that period |
 | `gosnctl resume` | End the pause and queue a catch-up run |
+| `gosnctl toggle` | Toggle between paused and running; resuming queues a catch-up run |
 | `gosnctl trigger` | Queue a sync run now; rejected while paused |
 
 ```bash
@@ -239,6 +240,7 @@ gosnctl status
 gosnctl -json status | jq .last_sync
 gosnctl pause 30m         # e.g. while on a metered connection
 gosnctl resume
+gosnctl toggle          # toggle pause state (handy for Waybar)
 gosnctl trigger
 ```
 
@@ -265,6 +267,8 @@ Pause semantics:
 - `gosnctl resume` queues a catch-up run immediately, and so does the
   automatic resume of a timed pause — both behave like the run `gosn` performs
   at startup
+- `gosnctl toggle` pauses indefinitely when running, and resumes with a
+  catch-up run when paused
 - `gosnctl trigger` is refused while paused, so an explicit run cannot bypass
   a deliberate pause
 - a command already in flight when the pause arrives is not interrupted; its
@@ -273,6 +277,83 @@ Pause semantics:
 If `gosnctl` reports it cannot connect (`is gosn running?`), check that `gosn`
 is running with the control socket enabled and that `-socket` matches its
 `-control-socket` path.
+
+### Waybar status module
+
+Waybar can show the status of a running `gosn` instance using its custom module.
+This example requires `gosnctl` and `jq` to be available in Waybar's `PATH`.
+
+Save the following jq filter as `~/.config/waybar/gosn.jq`:
+
+```jq
+{
+  text: (
+    if .state == "paused" then "☁⏸ paused"
+    elif .command_running then "☁↻ syncing"
+    else "☁ on"
+    end
+  ),
+  class: (
+    if .state == "paused" then "paused"
+    elif .command_running then "syncing"
+    else "running"
+    end
+  ),
+  tooltip: (
+    "gosn: " + .state
+    + (if .command_running then " (syncing)" else "" end)
+    + "\n"
+    + (
+      if .last_sync then
+        "Last sync: "
+        + (if .last_sync.ok then "OK" else "FAILED" end)
+        + " — "
+        + .last_sync.finished_at
+        + " (origin: "
+        + .last_sync.origin
+        + ")"
+      else
+        "No sync yet"
+      end
+    )
+  )
+}
+```
+
+Add the module to a Waybar module list (for example, `modules-right`) and define it:
+
+```jsonc
+"modules-right": ["custom/gosn", "clock"],
+
+"custom/gosn": {
+  "exec": "gosnctl -json status | jq -c -f $HOME/.config/waybar/gosn.jq",
+  "return-type": "json",
+  "interval": 5,
+  "format": "{}",
+  "on-click": "gosnctl toggle"
+},
+```
+
+Left-clicking the module toggles pause state; resuming queues a catch-up run.
+
+Add these rules to `~/.config/waybar/style.css` to give the module a background
+matching the standard Waybar clock and colors for each state:
+
+```css
+#custom-gosn {
+  padding: 0 10px;
+  background-color: #64727D;
+}
+
+#custom-gosn.running { color: #2ecc71; }
+#custom-gosn.syncing { color: #2980b9; }
+#custom-gosn.paused  { color: #f1c40f; }
+```
+
+The module displays whether `gosn` is on, actively running a sync command, or
+paused; its tooltip shows the last sync result. If the instance uses a
+non-default control socket, pass it to `gosnctl` with `-socket`, for example:
+`gosnctl -socket /path/to/gosn.sock -json status`.
 
 ### Graceful shutdown
 

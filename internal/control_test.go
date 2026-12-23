@@ -298,6 +298,41 @@ func TestControlPauseResume(t *testing.T) {
 	expectNoSyncEvent(t, ts.syncChan)
 }
 
+// TestControlToggle atomically pauses a running instance and resumes a paused
+// instance, queueing a catch-up run only when resuming.
+func TestControlToggle(t *testing.T) {
+	ts := startControlServer(t, testStatusConfig(), nil)
+
+	resp := controlCall(t, ts.path, ControlRequest{Cmd: ControlCmdToggle})
+	if !resp.OK {
+		t.Fatalf("toggle to paused failed: %s", resp.Error)
+	}
+	if resp.Status.State != ControlStatePaused {
+		t.Errorf("State = %q, want %q after pausing", resp.Status.State, ControlStatePaused)
+	}
+	if resp.Status.PauseDeadline != nil {
+		t.Errorf("PauseDeadline = %v, want nil for an indefinite toggle pause", resp.Status.PauseDeadline)
+	}
+	if resp.Message != "sync paused indefinitely" {
+		t.Errorf("Message = %q, want an indefinite pause confirmation", resp.Message)
+	}
+	expectNoSyncEvent(t, ts.syncChan)
+
+	resp = controlCall(t, ts.path, ControlRequest{Cmd: ControlCmdToggle})
+	if !resp.OK {
+		t.Fatalf("toggle to running failed: %s", resp.Error)
+	}
+	if resp.Status.State != ControlStateRunning {
+		t.Errorf("State = %q, want %q after resuming", resp.Status.State, ControlStateRunning)
+	}
+	if resp.Message != "sync resumed, catch-up run queued" {
+		t.Errorf("Message = %q, want a catch-up confirmation", resp.Message)
+	}
+	if ev := receiveSyncEvent(t, ts.syncChan); ev.Origin != OriginInit {
+		t.Errorf("catch-up event origin = %v, want %v", ev.Origin, OriginInit)
+	}
+}
+
 // TestControlPauseInvalidRequests covers rejected commands.
 func TestControlPauseInvalidRequests(t *testing.T) {
 	ts := startControlServer(t, testStatusConfig(), nil)
