@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"context"
 	"errors"
 	"os/exec"
 )
@@ -16,8 +17,9 @@ func (r Runner) Run() error {
 
 // RunCapture behaves like Run but additionally returns the combined stdout
 // and stderr output of the command. The output is still forwarded to
-// os.Stdout and os.Stderr while it is produced.
-func (r Runner) RunCapture() (string, error) {
+// os.Stdout and os.Stderr while it is produced. The returned boolean reports
+// whether the retained output was truncated to its memory limit.
+func (r Runner) RunCapture() (output string, truncated bool, err error) {
 	return runCommandCapture(r.program, r.args)
 }
 
@@ -61,11 +63,19 @@ type RunResult struct {
 	// Skipped is true when the pre-command failed: neither the main command
 	// nor the post-command ran.
 	Skipped bool
-	// PreErr holds the pre-command error when Skipped is set.
+	// PreErr holds the pre-command error when it failed, whether the run was
+	// skipped or shutdown arrived while the pre-command was completing.
 	PreErr error
+	// Canceled is true when shutdown was observed between command stages.
+	// The currently running command is allowed to finish, but no later stage
+	// is started.
+	Canceled bool
 	// PreOutput is the combined stdout and stderr of the pre-command, kept
-	// when Skipped is set so the caller can log why the run was gated.
+	// when the pre-command fails or shutdown occurs while it is completing.
 	PreOutput string
+	// PreOutputTruncated reports that the pre-command output exceeded the
+	// bounded capture size.
+	PreOutputTruncated bool
 	// MainErr is the error of the main command (nil on success).
 	MainErr error
 	// PostErr is the error of the post-command; nil when no post-command is
@@ -73,25 +83,49 @@ type RunResult struct {
 	PostErr error
 	// PostOutput is the combined stdout and stderr of the post-command.
 	PostOutput string
+	// PostOutputTruncated reports that the post-command output exceeded the
+	// bounded capture size.
+	PostOutputTruncated bool
 }
 
 // RunSequence runs the pre-command (when non-nil), the main command (must not
 // be nil) and the post-command (when non-nil) in that order. A failing
 // pre-command skips the remaining commands; the post-command runs whenever
-// the main command ran, even when the main command failed. hooks may be the
-// zero value. A nil main command is reported as MainErr instead of panicking.
-func RunSequence(pre, main, post *Runner, hooks RunHooks) RunResult {
+// the main command ran, even when the main command failed. Shutdown is checked
+// between stages: a running command is allowed to finish, but no later command
+// is started. hooks may be the zero value. A nil main command is reported as
+// MainErr instead of panicking.
+func RunSequence(ctx context.Context, pre, main, post *Runner, hooks RunHooks) RunResult {
+	if ctx.Err() != nil {
+		return RunResult{Canceled: true}
+	}
 	if main == nil {
 		return RunResult{MainErr: errors.New("no main command configured")}
 	}
 
 	if pre != nil {
-		output, err := pre.RunCapture()
+		output, truncated, err := pre.RunCapture()
+		if ctx.Err() != nil {
+			return RunResult{
+				Canceled:           true,
+				PreErr:             err,
+				PreOutput:          output,
+				PreOutputTruncated: truncated,
+			}
+		}
 		if err != nil {
-			return RunResult{Skipped: true, PreErr: err, PreOutput: output}
+			return RunResult{
+				Skipped:            true,
+				PreErr:             err,
+				PreOutput:          output,
+				PreOutputTruncated: truncated,
+			}
 		}
 	}
 
+	if ctx.Err() != nil {
+		return RunResult{Canceled: true}
+	}
 	if hooks.BeforeMain != nil {
 		hooks.BeforeMain()
 	}
@@ -101,9 +135,20 @@ func RunSequence(pre, main, post *Runner, hooks RunHooks) RunResult {
 	if hooks.AfterMain != nil {
 		hooks.AfterMain(result.MainErr)
 	}
+	if ctx.Err() != nil {
+		result.Canceled = true
+		return result
+	}
 
 	if post != nil {
-		result.PostOutput, result.PostErr = post.RunCapture()
+		if ctx.Err() != nil {
+			result.Canceled = true
+			return result
+		}
+		result.PostOutput, result.PostOutputTruncated, result.PostErr = post.RunCapture()
+		if ctx.Err() != nil {
+			result.Canceled = true
+		}
 	}
 
 	return result

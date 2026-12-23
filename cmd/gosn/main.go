@@ -282,7 +282,7 @@ eventLoop:
 			// postcmd. BeginRun/EndRun bracket only the main command, and a
 			// precmd skip records neither, so gosnctl status keeps showing
 			// the previous real sync.
-			res := internal.RunSequence(preRunner, runner, postRunner, internal.RunHooks{
+			res := internal.RunSequence(ctx, preRunner, runner, postRunner, internal.RunHooks{
 				BeforeMain: func() {
 					if control != nil {
 						control.BeginRun(e.Origin)
@@ -294,6 +294,20 @@ eventLoop:
 					}
 				},
 			})
+			if res.Canceled {
+				switch {
+				case res.PreErr != nil:
+					slog.Info("precmd did not complete cleanly during shutdown", "error", res.PreErr)
+				case res.MainErr != nil:
+					slog.Info("Command did not complete cleanly during shutdown", "error", res.MainErr)
+				case res.PostErr != nil:
+					slog.Info("postcmd did not complete cleanly during shutdown", "error", res.PostErr)
+				default:
+					slog.Info("Command sequence stopped during shutdown")
+				}
+				continue
+			}
+
 			if res.Skipped {
 				// A failing precmd gates the run (e.g. metered connection):
 				// no desktop notification, the skip is only logged — together
@@ -307,7 +321,7 @@ eventLoop:
 						"origin", e.Origin.String(),
 					}
 					if out := strings.TrimSpace(res.PreOutput); out != "" {
-						attrs = append(attrs, "output", truncateOutput(out))
+						attrs = append(attrs, "output", truncateCapturedOutput(out, res.PreOutputTruncated))
 					}
 					slog.Warn("precmd failed, skipping command run", attrs...)
 				}
@@ -332,7 +346,7 @@ eventLoop:
 					slog.Info("postcmd did not complete cleanly during shutdown", "error", res.PostErr)
 				} else {
 					slog.Warn("Error running postcmd", "error", res.PostErr)
-					if notifyErr := notifier.Critical(postFailureMessage(res.PostErr, res.PostOutput)); notifyErr != nil {
+					if notifyErr := notifier.Critical(postFailureMessage(res.PostErr, res.PostOutput, res.PostOutputTruncated)); notifyErr != nil {
 						slog.Warn("Error sending notification", "error", notifyErr)
 					}
 				}
@@ -362,9 +376,19 @@ func truncateOutput(s string) string {
 	return s
 }
 
+// truncateCapturedOutput preserves the display limit and reports when the
+// runner hit its lower memory cap before returning the captured text.
+func truncateCapturedOutput(s string, captureTruncated bool) string {
+	truncated := truncateOutput(s)
+	if captureTruncated && truncated == s {
+		return s + "..."
+	}
+	return truncated
+}
+
 // postFailureMessage renders the critical notification for a failed postcmd:
 // the error plus the captured output, truncated to postOutputLimit characters.
-func postFailureMessage(err error, output string) string {
+func postFailureMessage(err error, output string, outputTruncated bool) string {
 	msg := fmt.Sprintf("postcmd failed: %v", err)
 
 	out := strings.TrimSpace(output)
@@ -372,5 +396,5 @@ func postFailureMessage(err error, output string) string {
 		return msg
 	}
 
-	return msg + "\n" + truncateOutput(out)
+	return msg + "\n" + truncateCapturedOutput(out, outputTruncated)
 }

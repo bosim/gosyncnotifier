@@ -80,14 +80,14 @@ func TestPostFailureMessage(t *testing.T) {
 	err := errors.New("exit status 1")
 
 	t.Run("without output", func(t *testing.T) {
-		got := postFailureMessage(err, "")
+		got := postFailureMessage(err, "", false)
 		if want := "postcmd failed: exit status 1"; got != want {
 			t.Errorf("postFailureMessage() = %q, want %q", got, want)
 		}
 	})
 
 	t.Run("with output", func(t *testing.T) {
-		got := postFailureMessage(err, "  conflict-detail \n")
+		got := postFailureMessage(err, "  conflict-detail \n", false)
 		want := "postcmd failed: exit status 1\nconflict-detail"
 		if got != want {
 			t.Errorf("postFailureMessage() = %q, want %q", got, want)
@@ -95,7 +95,7 @@ func TestPostFailureMessage(t *testing.T) {
 	})
 
 	t.Run("long output is truncated", func(t *testing.T) {
-		got := postFailureMessage(err, strings.Repeat("x", postOutputLimit+100))
+		got := postFailureMessage(err, strings.Repeat("x", postOutputLimit+100), false)
 
 		if !strings.HasPrefix(got, "postcmd failed: exit status 1\n") {
 			t.Errorf("postFailureMessage() = %q, want the error as prefix", got)
@@ -105,6 +105,14 @@ func TestPostFailureMessage(t *testing.T) {
 		}
 		if runes := []rune(got); len(runes) > len("postcmd failed: exit status 1\n")+postOutputLimit+len("...") {
 			t.Errorf("message length = %d, want at most %d", len(runes), len("postcmd failed: exit status 1\n")+postOutputLimit+len("..."))
+		}
+	})
+
+	t.Run("runner capture truncation is indicated", func(t *testing.T) {
+		got := postFailureMessage(err, "short captured output", true)
+		want := "postcmd failed: exit status 1\nshort captured output..."
+		if got != want {
+			t.Errorf("postFailureMessage() = %q, want %q", got, want)
 		}
 	})
 }

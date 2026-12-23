@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -8,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 )
 
 // TestNewRunner verifies that NewRunner resolves the program through PATH and
@@ -286,9 +289,10 @@ func TestRunnerRunCapture(t *testing.T) {
 			runner := Runner{program: "sh", args: []string{"-c", tt.script}}
 
 			var captured string
+			var captureTruncated bool
 			stdout, stderr, err := captureOutput(t, func() error {
 				var runErr error
-				captured, runErr = runner.RunCapture()
+				captured, captureTruncated, runErr = runner.RunCapture()
 				return runErr
 			})
 
@@ -299,6 +303,9 @@ func TestRunnerRunCapture(t *testing.T) {
 				t.Errorf("RunCapture() error = %v, want nil", err)
 			}
 
+			if captureTruncated {
+				t.Error("RunCapture() truncated short output, want the complete output")
+			}
 			// The captured output is stdout followed by stderr.
 			if want := tt.wantStdout + tt.wantStderr; captured != want {
 				t.Errorf("captured output = %q, want %q", captured, want)
@@ -312,6 +319,185 @@ func TestRunnerRunCapture(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRunnerRunCaptureBoundsRetainedOutput verifies that captured memory is
+// bounded while all stdout and stderr is still forwarded.
+func TestRunnerRunCaptureBoundsRetainedOutput(t *testing.T) {
+	script := `i=0; while [ "$i" -lt 10000 ]; do printf x; printf y >&2; i=$((i + 1)); done`
+	runner := Runner{program: "sh", args: []string{"-c", script}}
+
+	var captured string
+	var captureTruncated bool
+	stdout, stderr, err := captureOutput(t, func() error {
+		var runErr error
+		captured, captureTruncated, runErr = runner.RunCapture()
+		return runErr
+	})
+	if err != nil {
+		t.Fatalf("RunCapture() error = %v, want nil", err)
+	}
+	if !captureTruncated {
+		t.Fatal("RunCapture() truncated = false, want true")
+	}
+	if len(captured) > 2*maxCapturedCommandOutputBytes {
+		t.Errorf("retained output has %d bytes, want at most %d", len(captured), 2*maxCapturedCommandOutputBytes)
+	}
+	if !utf8.ValidString(captured) {
+		t.Error("retained output is not valid UTF-8")
+	}
+	if want := strings.Repeat("x", 10000); stdout != want {
+		t.Errorf("forwarded stdout has %d bytes, want %d", len(stdout), len(want))
+	}
+	if want := strings.Repeat("y", 10000); stderr != want {
+		t.Errorf("forwarded stderr has %d bytes, want %d", len(stderr), len(want))
+	}
+}
+
+func TestRunnerRunCaptureReturnsValidUTF8AtLimit(t *testing.T) {
+	script := `i=0; while [ "$i" -lt 1000 ]; do printf '€'; i=$((i + 1)); done`
+	runner := Runner{program: "sh", args: []string{"-c", script}}
+
+	var captured string
+	var captureTruncated bool
+	stdout, stderr, err := captureOutput(t, func() error {
+		var runErr error
+		captured, captureTruncated, runErr = runner.RunCapture()
+		return runErr
+	})
+	if err != nil {
+		t.Fatalf("RunCapture() error = %v, want nil", err)
+	}
+	if !captureTruncated {
+		t.Error("RunCapture() truncated = false, want true")
+	}
+	if !utf8.ValidString(captured) {
+		t.Error("retained output is not valid UTF-8")
+	}
+	if want := strings.Repeat("€", 1000); stdout != want {
+		t.Errorf("forwarded stdout has %d runes, want %d", len([]rune(stdout)), len([]rune(want)))
+	}
+	if stderr != "" {
+		t.Errorf("forwarded stderr = %q, want empty", stderr)
+	}
+}
+
+func TestRunSequenceCancellationStopsLaterCommands(t *testing.T) {
+	quote := func(path string) string {
+		return "'" + strings.ReplaceAll(path, "'", "'\\''") + "'"
+	}
+	waitForFile := func(t *testing.T, path string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			if _, err := os.Stat(path); err == nil {
+				return
+			} else if !os.IsNotExist(err) {
+				t.Fatalf("os.Stat(%q) error = %v", path, err)
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %q", path)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	writeRelease := func(t *testing.T, path string) {
+		t.Helper()
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatalf("os.WriteFile(%q) error = %v", path, err)
+		}
+	}
+	blockingScript := func(start, release string) string {
+		return "touch " + quote(start) + "; while [ ! -e " + quote(release) + " ]; do sleep 0.01; done"
+	}
+	newRunner := func(t *testing.T, script string) *Runner {
+		t.Helper()
+		runner, err := NewShellRunner(script)
+		if err != nil {
+			t.Fatalf("NewShellRunner(%q) error = %v", script, err)
+		}
+		return runner
+	}
+
+	t.Run("shutdown during precmd prevents main and post", func(t *testing.T) {
+		dir := t.TempDir()
+		started := filepath.Join(dir, "pre-started")
+		release := filepath.Join(dir, "pre-release")
+		mainMarker := filepath.Join(dir, "main-ran")
+		postMarker := filepath.Join(dir, "post-ran")
+		pre := newRunner(t, blockingScript(started, release))
+		main := newRunner(t, "touch "+quote(mainMarker))
+		post := newRunner(t, "touch "+quote(postMarker))
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		resultCh := make(chan RunResult, 1)
+		go func() { resultCh <- RunSequence(ctx, pre, main, post, RunHooks{}) }()
+		waitForFile(t, started)
+		cancel()
+		writeRelease(t, release)
+
+		var result RunResult
+		select {
+		case result = <-resultCh:
+		case <-time.After(5 * time.Second):
+			t.Fatal("RunSequence did not return after precmd was released")
+		}
+		if !result.Canceled {
+			t.Error("Canceled = false, want true")
+		}
+		if result.Skipped {
+			t.Error("Skipped = true, want cancellation distinct from a precmd failure")
+		}
+		for _, path := range []string{mainMarker, postMarker} {
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Errorf("later command marker %q exists or stat failed: %v", path, err)
+			}
+		}
+	})
+
+	t.Run("shutdown during main prevents post and still runs after hook", func(t *testing.T) {
+		dir := t.TempDir()
+		started := filepath.Join(dir, "main-started")
+		release := filepath.Join(dir, "main-release")
+		postMarker := filepath.Join(dir, "post-ran")
+		main := newRunner(t, blockingScript(started, release))
+		post := newRunner(t, "touch "+quote(postMarker))
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		resultCh := make(chan RunResult, 1)
+		afterMainCalled := make(chan struct{}, 1)
+		go func() {
+			resultCh <- RunSequence(ctx, nil, main, post, RunHooks{
+				AfterMain: func(error) { afterMainCalled <- struct{}{} },
+			})
+		}()
+		waitForFile(t, started)
+		cancel()
+		writeRelease(t, release)
+
+		var result RunResult
+		select {
+		case result = <-resultCh:
+		case <-time.After(5 * time.Second):
+			t.Fatal("RunSequence did not return after main command was released")
+		}
+		if !result.Canceled {
+			t.Error("Canceled = false, want true")
+		}
+		if result.MainErr != nil {
+			t.Errorf("MainErr = %v, want nil", result.MainErr)
+		}
+		select {
+		case <-afterMainCalled:
+		default:
+			t.Error("AfterMain was not called for the completed main command")
+		}
+		if _, err := os.Stat(postMarker); !os.IsNotExist(err) {
+			t.Errorf("post command marker %q exists or stat failed: %v", postMarker, err)
+		}
+	})
 }
 
 // TestRunSequence verifies the pre/main/post ordering: a failing precmd
@@ -335,7 +521,7 @@ func TestRunSequence(t *testing.T) {
 		var res RunResult
 		hookCalls := 0
 		stdout, _, err := captureOutput(t, func() error {
-			res = RunSequence(pre, main, post, RunHooks{
+			res = RunSequence(context.Background(), pre, main, post, RunHooks{
 				BeforeMain: func() { hookCalls++ },
 				AfterMain:  func(error) { hookCalls++ },
 			})
@@ -379,7 +565,7 @@ func TestRunSequence(t *testing.T) {
 		afterMainErr := errors.New("hook not called")
 		hookCalled := false
 		stdout, _, err := captureOutput(t, func() error {
-			res = RunSequence(nil, main, post, RunHooks{
+			res = RunSequence(context.Background(), nil, main, post, RunHooks{
 				AfterMain: func(mainErr error) {
 					hookCalled = true
 					afterMainErr = mainErr
@@ -420,7 +606,7 @@ func TestRunSequence(t *testing.T) {
 		main := shellRunner(t, "exit 0")
 		post := shellRunner(t, "echo conflict-detail; echo detail >&2; exit 1")
 
-		res := RunSequence(nil, main, post, RunHooks{})
+		res := RunSequence(context.Background(), nil, main, post, RunHooks{})
 
 		if res.Skipped {
 			t.Error("Skipped = true, want false")
@@ -444,7 +630,7 @@ func TestRunSequence(t *testing.T) {
 		var res RunResult
 		beforeCalled := false
 		stdout, _, err := captureOutput(t, func() error {
-			res = RunSequence(nil, main, nil, RunHooks{
+			res = RunSequence(context.Background(), nil, main, nil, RunHooks{
 				BeforeMain: func() { beforeCalled = true },
 			})
 			return nil
@@ -477,7 +663,7 @@ func TestRunSequence(t *testing.T) {
 		var res RunResult
 		hookCalls := 0
 		stdout, _, err := captureOutput(t, func() error {
-			res = RunSequence(pre, nil, post, RunHooks{
+			res = RunSequence(context.Background(), pre, nil, post, RunHooks{
 				BeforeMain: func() { hookCalls++ },
 				AfterMain:  func(error) { hookCalls++ },
 			})
